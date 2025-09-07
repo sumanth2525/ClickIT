@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
+<title>Totally Normal Page 😉</title>
+<style>
+  :root{--bg:#000;--fg:#9aa3ad;}
+  html,body{height:100%;margin:0;background:#000;color:var(--fg);font-family:system-ui,-apple-system,Segoe UI,Roboto,Inter,Arial,sans-serif}
+  /* Full black overlay to simulate freeze */
+  #overlay{position:fixed;inset:0;background:#000;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:10px;z-index:999999;touch-action:none;cursor:none}
+  .hidden{display:none}
+  .count{font-size:56px;letter-spacing:1px;color:#0b0b0b}
+  .hint{font-size:12px;color:#0a0a0a}
+  #exitBtn{opacity:0;pointer-events:none;margin-top:14px;padding:12px 16px;border-radius:10px;background:#0d0d0d;border:1px solid #1b1b1b;color:#9aa3ad}
+  #exitBtn.show{opacity:1;pointer-events:auto}
+  /* Invisible emergency hotspots (top-left & bottom-right) for emergency exit on touch */
+  .hot{position:fixed;width:60px;height:60px;z-index:1000000}
+  #hot1{left:0;top:0}
+  #hot2{right:0;bottom:0}
+  /* Fake loader (desktop needs a gesture for pointer lock/fullscreen) */
+  #arm{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#000;color:#1a1a1a}
+  #arm.hidden{display:none}
+  #arm button{padding:12px 16px;border-radius:10px;border:1px solid #1b1b1b;background:#0d0d0d;color:#9aa3ad;cursor:pointer}
+</style>
+</head>
+<body>
+  <!-- On desktop: show a one‑click arming screen to enable fullscreen/pointer‑lock (browsers require user gesture) -->
+  <div id="arm" class="hidden">
+    <div>
+      <div style="text-align:center;margin-bottom:14px">Loading…</div>
+      <button id="armBtn">Continue</button>
+    </div>
+  </div>
+
+  <!-- Blackout overlay (auto) -->
+  <div id="overlay" aria-hidden="false" role="dialog" aria-label="screen overlay">
+    <div class="count" id="count">10</div>
+    <div class="hint" id="hint"> </div>
+    <button id="exitBtn" aria-label="Exit overlay">Exit</button>
+  </div>
+
+  <!-- Invisible emergency hotspots for touch devices -->
+  <div id="hot1" class="hot"></div>
+  <div id="hot2" class="hot"></div>
+
+<script>
+(function(){
+  const overlay = document.getElementById('overlay');
+  const countEl = document.getElementById('count');
+  const exitBtn = document.getElementById('exitBtn');
+  const hot1 = document.getElementById('hot1');
+  const hot2 = document.getElementById('hot2');
+  const arm = document.getElementById('arm');
+  const armBtn = document.getElementById('armBtn');
+
+  let secs = 10, t=null, lockActive=true, tapCount=0, tapTimer=null, holdTimer=null;
+  let plocked=false;
+
+  // Detect desktop-ish (laptop/desktop) vs mobile
+  const isDesktop = matchMedia('(hover: hover) and (pointer: fine)').matches;
+
+  function prevent(e){ if(lockActive){ e.preventDefault(); e.stopPropagation(); return false; } }
+  function blockInputs(){
+    // General blocking
+    ['touchstart','touchmove','touchend','touchcancel','wheel','scroll','dragstart','selectstart','contextmenu'].forEach(evt=>{
+      window.addEventListener(evt, prevent, {passive:false,capture:true});
+    });
+
+    // Try to discourage back navigation
+    try{ history.pushState(null,'',location.href); window.onpopstate=()=>{ history.pushState(null,'',location.href); }; }catch(e){}
+
+    // Try to keep awake on mobile
+    if('wakeLock' in navigator){ navigator.wakeLock.request('screen').catch(()=>{}); }
+
+    // Attempt fullscreen (desktop/mobile)
+    const el=document.documentElement;
+    const reqFS = el.requestFullscreen?.bind(el) || el.webkitRequestFullscreen?.bind(el);
+    if(reqFS){ reqFS().catch(()=>{}); }
+
+    // Keyboard blocking within page (cannot block OS-level shortcuts)
+    window.addEventListener('keydown', (e)=>{
+      if(!lockActive) return;
+      const k = e.key.toLowerCase();
+      // Block common in-page keys
+      const blockList = ['f5','f11','escape','tab',' '/*space*/, 'arrowup','arrowdown','arrowleft','arrowright', 'pageup','pagedown','home','end'];
+      if(blockList.includes(k) || e.ctrlKey || e.metaKey || e.altKey){
+        // NOTE: Ctrl/Cmd shortcuts may still trigger browser/OS actions; best effort only
+        e.preventDefault(); e.stopPropagation();
+      }
+      // Secret typed escape: type "unlock" or "sos" to end
+      secret.push(k);
+      if(secret.join('').includes('unlock') || secret.join('').includes('sos')){ end(); }
+      if(secret.length>10) secret.shift();
+    }, true);
+  }
+
+  // Pointer lock helps hide/capture mouse on desktop (requires a click)
+  async function tryPointerLock(){
+    if(!isDesktop) return;
+    try{
+      const el = overlay; // element to lock
+      el.requestPointerLock = el.requestPointerLock || el.mozRequestPointerLock || el.webkitRequestPointerLock;
+      if(el.requestPointerLock){ el.requestPointerLock(); }
+      document.addEventListener('pointerlockchange', ()=>{ plocked = document.pointerLockElement === el; });
+    }catch(e){}
+  }
+
+  function tick(){
+    if(secs<=0){ revealExit(); return; }
+    countEl.textContent=String(secs).padStart(2,'0');
+    secs--; t=setTimeout(tick,1000);
+  }
+
+  function revealExit(){ exitBtn.classList.add('show'); exitBtn.focus?.(); }
+
+  function end(){
+    lockActive=false; clearTimeout(t); t=null;
+    overlay.classList.add('hidden'); overlay.setAttribute('aria-hidden','true');
+    window.onpopstate=null;
+    document.exitPointerLock?.();
+    if(document.fullscreenElement){ document.exitFullscreen?.(); }
+  }
+
+  // Emergency exits: triple-tap corners (touch) or long‑press 6s anywhere
+  function tripleTapHandler(){ tapCount++; clearTimeout(tapTimer); tapTimer=setTimeout(()=>tapCount=0,400); if(tapCount>=3){ end(); } }
+  hot1.addEventListener('click', tripleTapHandler);
+  hot2.addEventListener('click', tripleTapHandler);
+
+  ['touchstart','mousedown'].forEach(evt=>{
+    overlay.addEventListener(evt, ()=>{ if(!lockActive) return; clearTimeout(holdTimer); holdTimer=setTimeout(()=>{ if(lockActive) end(); }, 6000); });
+  });
+  ['touchend','mouseup','touchcancel','mouseleave'].forEach(evt=>{ overlay.addEventListener(evt, ()=> clearTimeout(holdTimer)); });
+
+  exitBtn.addEventListener('click', end);
+
+  // Secret typed escape buffer
+  const secret = [];
+
+  // Desktop needs a gesture for pointer lock/fullscreen — show arming layer for one click
+  if(isDesktop){ arm.classList.remove('hidden'); }
+
+  function armOnce(){
+    arm.classList.add('hidden');
+    blockInputs();
+    tick();
+    tryPointerLock();
+  }
+
+  // Auto-activate on load for mobile; on desktop wait for one click
+  if(!isDesktop){ blockInputs(); tick(); }
+  armBtn?.addEventListener('click', armOnce);
+
+  // Also arm on any first interaction if somehow the button is missed
+  const first = (e)=>{ armOnce(); window.removeEventListener('keydown', first, true); window.removeEventListener('mousedown', first, true); };
+  if(isDesktop){ window.addEventListener('keydown', first, true); window.addEventListener('mousedown', first, true); }
+})();
+</script>
+</body>
+</html>
